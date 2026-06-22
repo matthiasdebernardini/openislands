@@ -229,9 +229,14 @@ describe("startWatcher integration", () => {
     broadcaster.subscribe((e) => received.push(e));
     handle = await startWatcher(dir, { broadcaster, debounceMs: 20 });
 
+    // The fresh template copy can produce initial-scan "add" noise on some
+    // platforms; let it settle and drain it, so we assert on our edit alone.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    received.length = 0;
+
     const filesChanged = new Promise<void>((resolve) => {
       const stop = broadcaster.subscribe((e) => {
-        if (e.type !== "files-changed") return;
+        if (e.type !== "files-changed" || !e.paths.includes("data/note.md")) return;
         stop();
         resolve();
       });

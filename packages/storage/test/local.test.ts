@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -59,8 +59,24 @@ describe("LocalContentStore", () => {
   it("resolves a source uri to an absolute path and a cache target under data/cache", async () => {
     const store = new LocalContentStore(root);
     expect(store.sourceUri("data/x.csv")).toBe(join(root, "data/x.csv"));
-    expect(store.sourceUri("/already/abs.csv")).toBe("/already/abs.csv");
     expect(await store.cacheTarget("m-1.parquet")).toBe(join(root, "data/cache/m-1.parquet"));
+  });
+
+  it("confines every path to the project root, following symlinks", async () => {
+    const store = new LocalContentStore(root);
+    // An absolute path outside the root is rejected (was previously returned as-is).
+    expect(() => store.sourceUri(join(tmpdir(), "already-abs.csv"))).toThrow(/project root/);
+    await expect(store.readText(join(tmpdir(), "outside.txt"))).rejects.toThrow(/project root/);
+    // A `../` traversal is rejected.
+    await expect(store.readText("../escape.txt")).rejects.toThrow(/project root/);
+    // A symlink inside an allowed dir that points outside the root is rejected
+    // (lexical confinement alone would let this through).
+    const secret = join(tmpdir(), `oi-secret-${process.pid}.txt`);
+    writeFileSync(secret, "top secret");
+    mkdirSync(join(root, "data"), { recursive: true });
+    symlinkSync(secret, join(root, "data/link.txt"));
+    await expect(store.readText("data/link.txt")).rejects.toThrow(/project root/);
+    rmSync(secret, { force: true });
   });
 
   it("configures an engine connection with the file search path", async () => {

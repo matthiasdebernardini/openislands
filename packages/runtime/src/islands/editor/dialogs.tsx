@@ -7,6 +7,14 @@ function ensureExtension(name: string): string {
   return /\.[^./]+$/.test(name) ? name : `${name}.md`;
 }
 
+/** A new-file name is a basename, not a path: it must not contain a path
+ *  separator, NUL, or `.`/`..` so it can't escape the selected editor folder. */
+function invalidName(name: string): string | null {
+  if (name.includes("/") || name.includes("\\")) return "Use a file name, not a path (no “/” or “\\”).";
+  if (name.includes("\u0000") || name === "." || name === "..") return "That’s not a valid file name.";
+  return null;
+}
+
 export function NewFileDialog({
   open,
   onOpenChange,
@@ -39,6 +47,11 @@ export function NewFileDialog({
   const submit = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const nameError = invalidName(trimmed);
+    if (nameError) {
+      setError(nameError);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

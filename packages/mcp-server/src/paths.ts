@@ -12,27 +12,13 @@
  *     via a path derived from a tool argument.)
  *   - Writes are confined to `app/manifest.json`. Nothing else is ever written.
  */
-import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { realpathNearest } from "@openislands/storage";
 
 export class PathConfinementError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PathConfinementError";
-  }
-}
-
-/** Realpath of an existing ancestor, so confinement holds even before a leaf exists. */
-function realRoot(projectRoot: string): string {
-  let dir = resolve(projectRoot);
-  for (;;) {
-    try {
-      return realpathSync(dir);
-    } catch {
-      const parent = resolve(dir, "..");
-      if (parent === dir) return dir;
-      dir = parent;
-    }
   }
 }
 
@@ -43,14 +29,20 @@ function isDenied(rootRelative: string): boolean {
 
 /**
  * Resolve `candidate` (absolute or root-relative) and assert it stays inside the
- * project root and clears the secret denylist. Returns the resolved absolute path.
+ * project root — following symlinks, so a symlinked leaf inside an allowed
+ * directory can't escape — and clears the secret denylist. Returns the resolved
+ * absolute path.
  */
 export function confineReadable(projectRoot: string, candidate: string): string {
-  const root = realRoot(projectRoot);
+  const root = realpathNearest(projectRoot);
   const abs = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
   const rel = relative(root, abs);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new PathConfinementError(`path '${candidate}' resolves outside the project root`);
+  }
+  const realRel = relative(root, realpathNearest(abs));
+  if (realRel.startsWith("..") || isAbsolute(realRel)) {
+    throw new PathConfinementError(`path '${candidate}' resolves outside the project root via a symlink`);
   }
   if (isDenied(rel)) throw new PathConfinementError(`path '${candidate}' targets a protected file`);
   return abs;
@@ -64,7 +56,7 @@ const SOURCE_DIRS = ["app", "data", "docs", "models"];
 /** Assert a dataset source path is allowed to be read (confined + in a source dir). */
 export function confineDatasetSource(projectRoot: string, source: string): string {
   const abs = confineReadable(projectRoot, source);
-  const root = realRoot(projectRoot);
+  const root = realpathNearest(projectRoot);
   const rel = relative(root, abs);
   const top = rel.split(/[\\/]/)[0];
   if (!top || !SOURCE_DIRS.includes(top)) {

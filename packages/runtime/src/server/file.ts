@@ -1,6 +1,5 @@
-import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { getContentStore } from "@openislands/storage";
+import { getContentStore, realpathNearest } from "@openislands/storage";
 
 /**
  * Confined, read-only project-file access for the `source.doc` island. Untrusted
@@ -34,33 +33,25 @@ export class FileAccessError extends Error {
   }
 }
 
-function realRoot(projectRoot: string): string {
-  let dir = resolve(projectRoot);
-  for (;;) {
-    try {
-      return realpathSync(dir);
-    } catch {
-      const parent = resolve(dir, "..");
-      if (parent === dir) return dir;
-      dir = parent;
-    }
-  }
-}
-
 function isDenied(rootRelative: string): boolean {
   return rootRelative
     .split(/[\\/]/)
     .some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..");
 }
 
-/** Resolve `candidate` under the project root or throw a FileAccessError with an HTTP status. */
+/** Resolve `candidate` under the project root or throw a FileAccessError with an HTTP status.
+ *  Follows symlinks so a symlinked leaf inside an allowed directory can't escape the root. */
 export function confineProjectFile(projectRoot: string, candidate: string): string {
   if (!candidate) throw new FileAccessError("missing 'path'", 400);
-  const root = realRoot(projectRoot);
+  const root = realpathNearest(projectRoot);
   const abs = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
   const rel = relative(root, abs);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new FileAccessError("path escapes the project root", 403);
+  }
+  const realRel = relative(root, realpathNearest(abs));
+  if (realRel.startsWith("..") || isAbsolute(realRel)) {
+    throw new FileAccessError("path escapes the project root via a symlink", 403);
   }
   if (isDenied(rel)) throw new FileAccessError("path targets a protected file", 403);
   const top = rel.split(/[\\/]/)[0];
