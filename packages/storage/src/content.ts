@@ -14,7 +14,8 @@
  *     back. On local disk those are the same path and `persistLocal` is a no-op.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
+import { confineToRoot } from "./paths.js";
 import type { DirEntry, FileStat, QueryConnection } from "./types.js";
 
 export interface ContentStore {
@@ -56,15 +57,17 @@ function quoteLiteral(value: string): string {
 }
 
 /**
- * The default ContentStore: an app's content rooted at a local directory. A path
- * is resolved relative to the root unless already absolute — matching the
- * historical `resolveSourcePath` behaviour the compiler and runtime relied on.
+ * The default ContentStore: an app's content rooted at a local directory. Every
+ * path — absolute or root-relative, from a manifest source, a confined route, or
+ * the compiler — is confined to the project root through `confineToRoot`, which
+ * follows symlinks, so this store can never read or write outside the app even
+ * if an upstream caller forgot to check.
  */
 export class LocalContentStore implements ContentStore {
   constructor(private readonly root: string) {}
 
   private resolve(path: string): string {
-    return isAbsolute(path) ? path : join(this.root, path);
+    return confineToRoot(this.root, path);
   }
 
   async readText(path: string): Promise<string | null> {
