@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useAppId } from "../client/useAppId.js";
 import type { IslandRenderProps } from "../types.js";
 import { renderMarkdown, stripFrontmatter } from "./NoteCard.js";
+import { safeUrl } from "./url.js";
 
 type Kind = "pdf" | "markdown" | "image" | "link";
 
@@ -60,7 +61,7 @@ function readSpec(appId: string, config: IslandRenderProps["config"]): DocSpec {
   const kind = (config.kind as Kind | undefined) ?? "link";
   const url = file
     ? `/api/file?app=${encodeURIComponent(appId)}&path=${encodeURIComponent(file)}`
-    : (href ?? "#");
+    : (href ? (safeUrl(href) ?? "#") : "#");
   return {
     kind,
     file,

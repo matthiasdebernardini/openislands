@@ -119,6 +119,18 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * A CSS color safe to interpolate into a `style="…"` value in tooltip HTML.
+ * Colors come from manifest config (untrusted), so allow only hex / rgb(a) /
+ * hsl(a) / a plain named color — none of which can carry a quote, bracket, or
+ * semicolon to break out of the attribute or inject extra CSS. Anything else
+ * returns the caller's fallback.
+ */
+const SAFE_CSS_COLOR = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9.,%\s]+\)|hsla?\([0-9.,%\s]+\)|[a-zA-Z]{1,32})$/;
+export function safeCssColor(value: string, fallback: string): string {
+  return SAFE_CSS_COLOR.test(value.trim()) ? value.trim() : fallback;
+}
+
 const dayFmt = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",

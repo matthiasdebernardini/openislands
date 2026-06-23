@@ -5,6 +5,7 @@ import { Button, Input, Popover, Tooltip } from "@cloudflare/kumo";
 import { ArrowSquareOut, Link as LinkIcon, LinkBreak, PencilSimple } from "@phosphor-icons/react";
 import { $getNearestNodeFromDOMNode, $getNodeByKey, type LexicalEditor } from "lexical";
 import { useEffect, useState } from "react";
+import { safeUrl } from "../url.js";
 
 interface LinkRef {
   el: HTMLAnchorElement;
@@ -46,6 +47,7 @@ export function FloatingLinkPlugin({ editable }: { editable: boolean }) {
   const [edit, setEdit] = useState<LinkRef | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let current: HTMLElement | null = null;
@@ -112,9 +114,14 @@ export function FloatingLinkPlugin({ editable }: { editable: boolean }) {
 
   const commit = () => {
     if (!edit) return;
-    const url = draft.trim();
-    if (!url) {
+    const trimmed = draft.trim();
+    if (!trimmed) {
       removeLink();
+      return;
+    }
+    const url = safeUrl(trimmed);
+    if (!url) {
+      setError("Only http, https, mailto, and tel links are allowed.");
       return;
     }
     editor.update(() => {
@@ -153,7 +160,11 @@ export function FloatingLinkPlugin({ editable }: { editable: boolean }) {
                   placeholder="Paste or type a link"
                   value={draft}
                   autoFocus
-                  onChange={(event) => setDraft(event.target.value)}
+                  error={error ?? undefined}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setError(null);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
@@ -180,7 +191,11 @@ export function FloatingLinkPlugin({ editable }: { editable: boolean }) {
                       variant="ghost"
                       shape="square"
                       aria-label="Open in new tab"
-                      onClick={() => window.open(edit.url, "_blank", "noopener,noreferrer")}
+                      onClick={() => {
+                        // getURL() returns the unsanitized stored value; re-check it.
+                        const url = safeUrl(edit.url);
+                        if (url) window.open(url, "_blank", "noopener,noreferrer");
+                      }}
                     >
                       <ArrowSquareOut size={16} />
                     </Button>

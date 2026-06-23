@@ -2,6 +2,7 @@ import { Link, cn } from "@cloudflare/kumo";
 import { CheckCircle, Info, Warning, WarningOctagon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { IslandRenderProps } from "../types.js";
+import { safeUrl } from "./url.js";
 
 const INLINE = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|_[^_]+_)/g;
 const LINK = /^\[([^\]]+)\]\(([^)]+)\)$/;
@@ -16,10 +17,16 @@ function inline(text: string): ReactNode[] {
     if (part === "") continue;
     const link = LINK.exec(part);
     if (link) {
+      const href = safeUrl(link[2]!);
       out.push(
-        <Link key={key++} href={link[2]} variant="inline">
-          {link[1]}
-        </Link>,
+        href ? (
+          <Link key={key++} href={href} variant="inline">
+            {link[1]}
+          </Link>
+        ) : (
+          // Unsafe scheme (javascript:, data:, …) → render the text, not a link.
+          <span key={key++}>{link[1]}</span>
+        ),
       );
       continue;
     }
