@@ -33,11 +33,13 @@ export function HistoryPanel({
   onOpenChange,
   path,
   onRestored,
+  readOnly = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   path: string;
   onRestored: () => void;
+  readOnly?: boolean;
 }) {
   const appId = useAppId();
   const [state, setState] = useState<{ versions?: FileVersion[]; error?: string }>({});
@@ -56,6 +58,7 @@ export function HistoryPanel({
   }, [open, appId, path]);
 
   const handleRestore = async (id: number) => {
+    if (readOnly) return;
     setRestoringId(id);
     try {
       await restore(appId, path, id);
@@ -120,17 +123,19 @@ export function HistoryPanel({
                       {byteLabel(version.byteSize)}
                     </Text>
                   </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={ArrowCounterClockwise}
-                    loading={restoringId === version.id}
-                    disabled={restoringId !== null}
-                    onClick={() => handleRestore(version.id)}
-                    className={cn(restoringId !== null && restoringId !== version.id && "opacity-50")}
-                  >
-                    Restore
-                  </Button>
+                  {readOnly ? null : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={ArrowCounterClockwise}
+                      loading={restoringId === version.id}
+                      disabled={restoringId !== null}
+                      onClick={() => handleRestore(version.id)}
+                      className={cn(restoringId !== null && restoringId !== version.id && "opacity-50")}
+                    >
+                      Restore
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>

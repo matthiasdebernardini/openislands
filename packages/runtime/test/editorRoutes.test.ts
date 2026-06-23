@@ -100,6 +100,13 @@ describe("moveResponse", () => {
     expect(old).toHaveLength(0);
   });
 
+  it("rejects moving a non-editable project file (e.g. the manifest) with 400", async () => {
+    const res = await moveResponse(post("move", { from: "app/manifest.json", to: "docs/evil.md" }));
+    expect(res.status).toBe(400);
+    expect(existsSync(join(projectDir, "app", "manifest.json"))).toBe(true);
+    expect(existsSync(join(projectDir, "docs", "evil.md"))).toBe(false);
+  });
+
   it("404s a missing source and 409s an existing destination", async () => {
     const missing = await moveResponse(post("move", { from: "docs/nope.md", to: "docs/x.md" }));
     expect(missing.status).toBe(404);
@@ -182,5 +189,18 @@ describe("deleteResponse", () => {
       id: number;
     }[];
     expect(versions.length).toBeGreaterThan(0);
+  });
+
+  it("refuses to delete a non-editable project file (e.g. the manifest) with 400", async () => {
+    const res = await deleteResponse(post("delete", { path: "app/manifest.json" }));
+    expect(res.status).toBe(400);
+    expect(existsSync(join(projectDir, "app", "manifest.json"))).toBe(true);
+  });
+});
+
+describe("restoreResponse editable-file guard", () => {
+  it("refuses to restore onto a non-editable project file with 400", async () => {
+    const res = await restoreResponse(post("restore", { path: "app/manifest.json", id: 1 }));
+    expect(res.status).toBe(400);
   });
 });

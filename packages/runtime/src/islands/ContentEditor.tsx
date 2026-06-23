@@ -338,6 +338,7 @@ export function ContentEditor({ config }: IslandRenderProps) {
           onOpenChange={setHistoryOpen}
           path={activePath}
           onRestored={() => void openFile(activePath)}
+          readOnly={readOnly}
         />
       ) : null}
       {singleFile ? null : (
