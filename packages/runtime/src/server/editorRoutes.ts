@@ -144,6 +144,7 @@ export async function restoreResponse(request: Request): Promise<Response> {
   try {
     const store = getContentStore(app.dir);
     const abs = confineProjectFile(app.dir, body.path ?? "");
+    if (!isEditableTextFile(abs)) return new Response("only text files are editable", { status: 400 });
     const rel = relPosix(app.dir, abs);
     const content = await getVersion(app.dir, rel, body.id);
     if (content == null) return new Response("version not found", { status: 404 });
@@ -196,7 +197,12 @@ export async function moveResponse(request: Request): Promise<Response> {
     const store = getContentStore(app.dir);
     const fromAbs = confineProjectFile(app.dir, body.from ?? "");
     const toAbs = confineProjectFile(app.dir, body.to ?? "");
-    if (!isEditableTextFile(toAbs)) return new Response("only text files are editable", { status: 400 });
+    // BOTH ends must be editable text files: confineProjectFile allows app/, data/,
+    // docs/, so without the source check a caller could move app/manifest.json to a
+    // .md name (or otherwise relocate a non-editable project file).
+    if (!isEditableTextFile(fromAbs) || !isEditableTextFile(toAbs)) {
+      return new Response("only text files are editable", { status: 400 });
+    }
     if (!(await store.exists(fromAbs))) return new Response("source not found", { status: 404 });
     if (await store.exists(toAbs)) return new Response("destination already exists", { status: 409 });
     const relFrom = relPosix(app.dir, fromAbs);
@@ -222,6 +228,7 @@ export async function deleteResponse(request: Request): Promise<Response> {
   try {
     const store = getContentStore(app.dir);
     const abs = confineProjectFile(app.dir, body.path ?? "");
+    if (!isEditableTextFile(abs)) return new Response("only text files are editable", { status: 400 });
     const rel = relPosix(app.dir, abs);
     const current = await store.readText(abs);
     if (current !== null) {
