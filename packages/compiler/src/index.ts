@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 import { join, extname, basename, isAbsolute } from "node:path";
 import duckdb, { type DuckDBValue } from "@duckdb/node-api";
-import { type ContentStore, getContentStore } from "@openislands/storage";
+import { type ContentStore, confineToRoot, getContentStore } from "@openislands/storage";
 import { BUILTIN_ISLAND_TYPES, flattenPageIslands, isSqliteSource, lintManifest, validateManifest, type Manifest, type DatasetSpec, type IslandError, type IslandType } from "@openislands/schema";
 import { queryResultToArrowIPC } from "./arrow.js";
 import { checkCustomIsland } from "./customSchema.js";
@@ -168,6 +168,7 @@ async function registerDatasets(
   conn: DuckDBConnection,
   store: ContentStore,
   manifest: Manifest,
+  projectRoot: string,
 ): Promise<{ registered: Set<string>; failures: Map<string, string> }> {
   const specs = Object.values(manifest.datasets);
   if (specs.some((spec) => spec.source && isSqliteSource(spec.source))) {
@@ -177,7 +178,7 @@ async function registerDatasets(
   const failures = new Map<string, string>();
   for (const [name, spec] of Object.entries(manifest.datasets)) {
     try {
-      await registerDataset(conn, store, name, spec);
+      await registerDataset(conn, store, name, spec, projectRoot);
       registered.add(name);
     } catch (e) {
       failures.set(name, (e as Error).message);
@@ -192,7 +193,7 @@ async function buildEngine(projectDir: string): Promise<Engine> {
   const instance = await DuckDBInstance.create(":memory:");
   const conn = await instance.connect();
   await store.configureEngine(conn);
-  const { registered, failures } = await registerDatasets(conn, store, manifest);
+  const { registered, failures } = await registerDatasets(conn, store, manifest, projectDir);
   return { conn, manifest, registered, failures };
 }
 
@@ -249,11 +250,14 @@ function fileReaderExpr(source: string, uri: string): string {
   }
 }
 
-async function registerDataset(conn: DuckDBConnection, store: ContentStore, name: string, spec: DatasetSpec): Promise<void> {
+async function registerDataset(conn: DuckDBConnection, store: ContentStore, name: string, spec: DatasetSpec, projectRoot: string): Promise<void> {
   const view = quoteIdent(name);
   if (spec.sql) {
     const body = await store.readText(spec.sql);
     if (body === null) throw new Error(`dataset '${name}': sql transform not found: ${spec.sql}`);
+    // A transform body may read project files (read_csv('data/x.csv')); confine those
+    // reads to the project root so a hand-edited transform can't read /etc/passwd.
+    await confineSqlFileAccess(conn, body, projectRoot);
     await conn.run(`CREATE VIEW ${view} AS ${body.trim().replace(/;\s*$/, "")}`);
     return;
   }
@@ -396,6 +400,83 @@ async function assertReadOnly(conn: DuckDBConnection, sql: string): Promise<void
   if (type !== StatementType.SELECT) throw new Error(`only read-only SELECT queries are allowed (got ${StatementType[type]})`);
 }
 
+// --- File-access confinement (agent SQL + transform bodies) ---------------------
+
+/** DuckDB table functions that read a file from disk (read_csv, parquet_scan, glob, sqlite_scan, …). */
+const FILE_READER_FN = /^(read_|sqlite_|parquet_|iceberg_|delta_)|_scan$|^glob$/i;
+
+/** Recursively collect every BASE_TABLE / TABLE_FUNCTION node from a serialized SQL AST. */
+function collectTableRefs(node: unknown, acc: Record<string, unknown>[]): void {
+  if (Array.isArray(node)) {
+    for (const child of node) collectTableRefs(child, acc);
+    return;
+  }
+  if (node && typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    if (obj.type === "BASE_TABLE" || obj.type === "TABLE_FUNCTION") acc.push(obj);
+    for (const value of Object.values(obj)) collectTableRefs(value, acc);
+  }
+}
+
+/** Every VARCHAR string-literal value within a serialized-AST subtree. */
+function stringConstants(node: unknown, acc: string[]): void {
+  if (Array.isArray(node)) {
+    for (const child of node) stringConstants(child, acc);
+    return;
+  }
+  if (node && typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    const value = obj.value as { type?: { id?: string }; is_null?: boolean; value?: unknown } | undefined;
+    if (obj.type === "VALUE_CONSTANT" && value?.type?.id === "VARCHAR" && value.is_null === false && typeof value.value === "string") {
+      acc.push(value.value);
+    }
+    for (const v of Object.values(obj)) stringConstants(v, acc);
+  }
+}
+
+/**
+ * Confine the files a SELECT can read to the project root. DuckDB's single-SELECT
+ * guard still lets a statement read any file the process can via a file-reading
+ * table function (read_csv('/etc/passwd')) or the replacement-scan form
+ * (FROM '/etc/passwd') — bypassing the confinement enforced on manifest dataset
+ * sources. We parse with DuckDB's own parser (no execution, so it can't be
+ * obfuscated) and run each file path through confineToRoot, which throws on any
+ * escape. Project-relative reads (a `sql` transform's read_csv('data/x.csv')) are
+ * still allowed — they resolve under the root. Used for agent-authored SQL
+ * (query_data / validate_sql) and when registering a `sql` transform view.
+ */
+async function confineSqlFileAccess(conn: DuckDBConnection, sql: string, projectRoot: string): Promise<void> {
+  let ast: unknown;
+  try {
+    const reader = await conn.runAndReadAll(`SELECT json_serialize_sql(${quoteLiteral(sql)}) AS ast`);
+    const raw = reader.getRowObjects()[0]?.ast;
+    if (typeof raw !== "string") return; // unparseable → the real run reports the error
+    ast = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const refs: Record<string, unknown>[] = [];
+  collectTableRefs(ast, refs);
+  for (const ref of refs) {
+    if (ref.type === "TABLE_FUNCTION") {
+      const fn = (ref.function as Record<string, unknown> | undefined)?.function_name;
+      if (typeof fn === "string" && FILE_READER_FN.test(fn)) {
+        // The path is the first positional arg (a string, or a list of strings);
+        // named options (header=true, nullstr=…) follow and must not be confined.
+        const children = (ref.function as Record<string, unknown>).children;
+        const pathArg = Array.isArray(children) ? children[0] : undefined;
+        const paths: string[] = [];
+        stringConstants(pathArg, paths);
+        for (const p of paths) confineToRoot(projectRoot, p); // throws PathConfinementError on escape
+      }
+    } else if (typeof ref.table_name === "string") {
+      // A BASE_TABLE name is either a registered view (resolves harmlessly under the
+      // root) or a replacement-scan file path (FROM 'data.csv') — confine either way.
+      confineToRoot(projectRoot, ref.table_name);
+    }
+  }
+}
+
 // --- Public query API -----------------------------------------------------------
 
 /** A date-range narrowing applied at query time, from a page-level filter. */
@@ -529,6 +610,7 @@ export async function queryArrow(projectDir: string, dataset: string, opts?: Que
 export async function queryRaw(projectDir: string, sql: string, opts?: { limit?: number }): Promise<QueryResult> {
   const engine = await getEngine(projectDir);
   await assertReadOnly(engine.conn, sql);
+  await confineSqlFileAccess(engine.conn, sql, projectDir);
   return runSelect(engine.conn, sql, opts?.limit ?? DEFAULT_ROW_CAP);
 }
 
@@ -572,6 +654,7 @@ export async function validateSql(
   const engine = await getEngine(projectDir);
   try {
     await assertReadOnly(engine.conn, sql);
+    await confineSqlFileAccess(engine.conn, sql, projectDir);
     const trimmed = sql.trim().replace(/;\s*$/, "");
     const reader = await engine.conn.runAndReadAll(`SELECT * FROM (${trimmed}) AS _validate LIMIT 0`);
     return { ok: true, columns: columnsFromReader(reader) };
@@ -623,7 +706,7 @@ export async function inspectManifestDatasets(
   const conn = await instance.connect();
   try {
     await store.configureEngine(conn);
-    const { registered, failures } = await registerDatasets(conn, store, manifest);
+    const { registered, failures } = await registerDatasets(conn, store, manifest, projectDir);
     const columns = new Map<string, Column[]>();
     for (const name of registered) {
       const reader = await conn.runAndReadAll(`SELECT * FROM ${quoteIdent(name)} LIMIT 0`);
