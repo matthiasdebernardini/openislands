@@ -28,8 +28,8 @@ import type {
   OAuth2AuthData,
 } from "@openislands/connector-kit";
 import type { ConnectorSpec, Manifest } from "@openislands/schema";
-import { getAppStateStore } from "@openislands/storage";
-import { readManifest, resolveSourcePath, type WriteTarget } from "./index.js";
+import { confineToRoot, getAppStateStore } from "@openislands/storage";
+import { readManifest, type WriteTarget } from "./index.js";
 import {
   insertValidatedRows,
   replaceValidatedRows,
@@ -44,7 +44,9 @@ const require = createRequire(import.meta.url);
 const ENTRY_FILENAMES = ["index.ts", "index.tsx", "index.mts", "index.js", "index.mjs"];
 
 function connectorDir(projectDir: string, spec: ConnectorSpec): string {
-  return resolveSourcePath(projectDir, spec.module);
+  // `spec.module` is loaded as code, so confine it to the project root (following
+  // symlinks). A manifest can never point the connector at code outside the app.
+  return confineToRoot(projectDir, spec.module);
 }
 
 function connectorEntry(projectDir: string, spec: ConnectorSpec): string | null {

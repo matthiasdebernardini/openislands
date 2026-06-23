@@ -137,6 +137,20 @@ describe("module loading errors", () => {
     const errors = await checkConnectors(dir, await readManifest(dir));
     expect(errors.some((e) => /bundle/.test(e.message))).toBe(true);
   });
+
+  it("refuses to load a connector module outside the project root (RCE guard)", async () => {
+    // Plant a connector outside the project; a module path escaping the root must
+    // never be bundled/imported — that would execute attacker code from a manifest.
+    const outside = mkdtempSync(join(tmpdir(), "oi-evil-"));
+    writeFileSync(join(outside, "index.ts"), DEMO_CONNECTOR);
+    const dir = project(demoManifest(), { "connectors/demo/index.ts": DEMO_CONNECTOR });
+    // Bypass the schema gate (which already rejects this) to exercise the
+    // compiler's own realpath confinement at load time, defense-in-depth.
+    const manifest = await readManifest(dir);
+    manifest.connectors!.demo!.module = outside; // absolute path outside the project
+    const errors = await checkConnectors(dir, manifest);
+    expect(errors.some((e) => /project root/.test(e.message))).toBe(true);
+  });
 });
 
 describe("connector validation", () => {

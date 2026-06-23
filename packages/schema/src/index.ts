@@ -1119,9 +1119,23 @@ export function validateManifest(input: unknown): ValidationResult {
   // connectors
   const connectors = root.connectors === undefined ? undefined : (root.connectors as Record<string, unknown>);
   for (const [name, spec] of Object.entries(connectors ?? {})) {
+    // The name becomes both a state path (`.openislands/connectors/<name>.json`) and
+    // part of the module dir, so it must be a simple identifier — never a traversal.
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === "..") {
+      rootError(`connectors.${name}: name must be a simple identifier ([A-Za-z0-9._-], no path separators or '..')`);
+      continue;
+    }
     const r = ConnectorSpec.safeParse(spec);
     if (!r.success) {
       rootError(`connectors.${name}: ${r.error.issues[0]?.message ?? "invalid"}`);
+      continue;
+    }
+    // `module` is loaded as code (esbuild bundle → import); confine it to a
+    // relative path inside the project so a manifest can't execute code from
+    // outside the project root (the compiler realpath-confines it again at load).
+    const moduleSegments = r.data.module.split(/[\\/]/);
+    if (!r.data.module || r.data.module.startsWith("/") || moduleSegments.includes("..")) {
+      rootError(`connectors.${name}: module '${r.data.module}' must be a relative path inside the project (no leading '/' or '..')`);
       continue;
     }
     for (const [output, datasetName] of Object.entries(r.data.datasets)) {
