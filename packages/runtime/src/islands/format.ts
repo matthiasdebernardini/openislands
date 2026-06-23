@@ -4,10 +4,12 @@ import type { Row, Scalar } from "@openislands/compiler";
 export type { Row, Scalar };
 
 export function toNumber(v: unknown): number | null {
-  if (typeof v === "number") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (v === null || v === undefined) return null;
   const n = Number(v);
-  return Number.isNaN(n) ? null : n;
+  // Reject NaN AND ±Infinity: every caller treats null as "missing/drop", so this
+  // one guard keeps non-finite values out of radar axes, heatmap cells, gauges, etc.
+  return Number.isFinite(n) ? n : null;
 }
 
 export interface Delta {
