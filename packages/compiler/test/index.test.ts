@@ -13,6 +13,7 @@ import {
   queryArrow,
   queryRaw,
   resetEngine,
+  validateSql,
 } from "../src/index.js";
 
 const projects: string[] = [];
@@ -378,6 +379,25 @@ describe("query (read-only + row cap)", () => {
     const dir = project(baseManifest, { "data/nw.csv": "month,value\n2026-01,100\n2026-02,120\n" });
     const result = await queryRaw(dir, "SELECT SUM(value) AS total FROM nw");
     expect(result.rows[0]!.total).toBe(220);
+  });
+
+  it("blocks a raw SELECT from reading a file outside the project root", async () => {
+    // A secret file outside the project, and a project that can read its own data.
+    const secret = mkdtempSync(join(tmpdir(), "oi-secret-"));
+    writeFileSync(join(secret, "passwd.csv"), "user,pass\nroot,hunter2\n");
+    const ext = join(secret, "passwd.csv");
+    const dir = project(baseManifest, { "data/nw.csv": "month,value\n2026-01,100\n" });
+    // A read-only SELECT is allowed past assertReadOnly, but the file-access guard
+    // must refuse the external read — via a file-reading table function...
+    await expect(queryRaw(dir, `SELECT * FROM read_csv_auto('${ext}')`)).rejects.toThrow(/project root/);
+    // ...via the replacement-scan form (FROM 'file')...
+    await expect(queryRaw(dir, `SELECT * FROM '${ext}'`)).rejects.toThrow(/project root/);
+    // ...and on the validate_sql path too.
+    const v = await validateSql(dir, `SELECT * FROM read_csv_auto('${ext}')`);
+    expect(v.ok).toBe(false);
+    // ...while the project's own data (a registered view) is still readable.
+    const ok = await queryRaw(dir, "SELECT SUM(value) AS total FROM nw");
+    expect(ok.rows[0]!.total).toBe(100);
   });
 });
 
