@@ -4,7 +4,7 @@ import type { Row } from "@openislands/compiler";
 import { NoData } from "../components/EmptyState.js";
 import { SeriesLegend } from "../components/SeriesLegend.js";
 import type { IslandRenderProps } from "../types.js";
-import { escapeHtml, tooltip, usePrefersDark } from "./chart.js";
+import { escapeHtml, safeCssColor, tooltip, usePrefersDark } from "./chart.js";
 import { echarts } from "./echarts.js";
 import { formatValue, toNumber } from "./format.js";
 
@@ -96,8 +96,9 @@ function radarTooltip(spec: RadarSpec, indicators: RadarIndicator[], dark: boole
         String(param?.name ?? ""),
       )}</div>`;
       const marker = param?.color
-        ? `<span style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:${String(
-            param.color,
+        ? `<span style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:${safeCssColor(
+            String(param.color),
+            "currentColor",
           )};"></span>`
         : "";
       const lines = indicators
