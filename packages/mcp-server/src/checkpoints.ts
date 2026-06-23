@@ -42,7 +42,13 @@ export function createCheckpointStore(projectRoot: string, appState: AppStateSto
   return {
     list,
     async snapshotManifest(manifest) {
-      const id = `ckpt-${Date.now()}`;
+      // Bump the timestamp past any collision so two edits snapshotted in the same
+      // millisecond can't overwrite each other's rollback state (mirrors the data
+      // snapshot id in compiler/actions.ts). apply_edit serializes the surrounding
+      // read→write, so the exists()→put() window is safe there.
+      let ts = Date.now();
+      while (await appState.exists(keyFor(`ckpt-${ts}`))) ts += 1;
+      const id = `ckpt-${ts}`;
       await appState.put(keyFor(id), manifest);
       return id;
     },

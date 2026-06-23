@@ -204,7 +204,11 @@ function getEngine(projectDir: string): Promise<Engine> {
   return created;
 }
 
-/** Drops the cached engine so the next call re-reads the manifest and files. */
+/** Drops the cached engine so the next call re-reads the manifest and files.
+ * NOTE: the old connection/instance are left for GC rather than eagerly closed —
+ * resetEngine fires after every write while concurrent reads may still hold the
+ * cached connection, so an immediate closeSync() would use-after-close them. A
+ * leak-free close needs in-flight-query refcounting; deferred as low-value. */
 export function resetEngine(projectDir: string): void {
   engines.delete(projectDir);
 }

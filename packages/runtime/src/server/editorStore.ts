@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import duckdb from "@duckdb/node-api";
-import { type VersionMeta, type VersionStore, configureStorage, getVersionStore } from "@openislands/storage";
+import { type VersionMeta, type VersionStore, configureStorage, getVersionStore, runExclusive } from "@openislands/storage";
 
 export type { VersionMeta };
 
@@ -68,17 +68,23 @@ async function withStore<T>(
  * through `withStore`.
  */
 export function createDuckDbVersionStore(projectDir: string): VersionStore {
+  // Serialize all id-assigning mutations for this app: record's `SELECT MAX(id)+1`
+  // then INSERT (and move's id shift, and prune) are not atomic across the
+  // per-call attach/detach connections, so concurrent saves could reuse an id.
+  const lock = `version-store ${projectDir}`;
   return {
     async record(path: string, content: string, label?: string): Promise<void> {
-      await withStore(projectDir, async (run, all) => {
-        const rows = await all("SELECT COALESCE(MAX(id), 0) + 1 AS next FROM _store.versions WHERE path = ?", [path]);
-        const nextId = Number(rows[0]?.next ?? 1);
-        await run(
-          "INSERT INTO _store.versions (id, path, content, byte_size, created_at, label) VALUES (?, ?, ?, ?, ?, ?)",
-          [nextId, path, content, Buffer.byteLength(content), Date.now(), label ?? null],
-        );
-        await prune(run, all, path, DEFAULT_KEEP);
-      });
+      await runExclusive(lock, () =>
+        withStore(projectDir, async (run, all) => {
+          const rows = await all("SELECT COALESCE(MAX(id), 0) + 1 AS next FROM _store.versions WHERE path = ?", [path]);
+          const nextId = Number(rows[0]?.next ?? 1);
+          await run(
+            "INSERT INTO _store.versions (id, path, content, byte_size, created_at, label) VALUES (?, ?, ?, ?, ?, ?)",
+            [nextId, path, content, Buffer.byteLength(content), Date.now(), label ?? null],
+          );
+          await prune(run, all, path, DEFAULT_KEEP);
+        }),
+      );
     },
 
     async list(path: string): Promise<VersionMeta[]> {
@@ -111,15 +117,17 @@ export function createDuckDbVersionStore(projectDir: string): VersionStore {
      */
     async move(from: string, to: string): Promise<void> {
       if (from === to) return;
-      await withStore(projectDir, async (run, all) => {
-        const rows = await all("SELECT COALESCE(MAX(id), 0) AS max FROM _store.versions WHERE path = ?", [to]);
-        const offset = Number(rows[0]?.max ?? 0);
-        await run("UPDATE _store.versions SET id = id + ?, path = ? WHERE path = ?", [offset, to, from]);
-      });
+      await runExclusive(lock, () =>
+        withStore(projectDir, async (run, all) => {
+          const rows = await all("SELECT COALESCE(MAX(id), 0) AS max FROM _store.versions WHERE path = ?", [to]);
+          const offset = Number(rows[0]?.max ?? 0);
+          await run("UPDATE _store.versions SET id = id + ?, path = ? WHERE path = ?", [offset, to, from]);
+        }),
+      );
     },
 
     async prune(path: string, keep = DEFAULT_KEEP): Promise<void> {
-      await withStore(projectDir, (run, all) => prune(run, all, path, keep));
+      await runExclusive(lock, () => withStore(projectDir, (run, all) => prune(run, all, path, keep)));
     },
   };
 }

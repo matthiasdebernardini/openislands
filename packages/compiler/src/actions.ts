@@ -12,7 +12,7 @@
  */
 import { z } from "zod";
 import type { ActionSpec, FieldSpec, Manifest } from "@openislands/schema";
-import { getAppStateStore, getContentStore } from "@openislands/storage";
+import { getAppStateStore, getContentStore, runExclusive } from "@openislands/storage";
 import { inferSchema, readManifest, resetEngine, type Column, type ColumnType } from "./index.js";
 import { resolveWriter, type WriteTarget } from "./writers.js";
 
@@ -271,11 +271,15 @@ export async function insertValidatedRows(
   if (errors.length > 0) throw new ActionValidationError(errors);
 
   const writer = resolveWriter(getContentStore(projectDir), target);
-  const checkpoint_id = (await writer.exists()) ? await snapshotFile(projectDir, writer.path) : "";
-  await writer.insert(validated);
-  if (checkpoint_id) await pruneSnapshots(projectDir, writer.path, opts);
-  resetEngine(projectDir);
-  return { inserted: rows.length, checkpoint_id };
+  // Serialize per source: insert is read-modify-write (read file → append → write),
+  // so two concurrent appends to the same source would otherwise lose one's rows.
+  return runExclusive(`write ${projectDir} ${writer.path}`, async () => {
+    const checkpoint_id = (await writer.exists()) ? await snapshotFile(projectDir, writer.path) : "";
+    await writer.insert(validated);
+    if (checkpoint_id) await pruneSnapshots(projectDir, writer.path, opts);
+    resetEngine(projectDir);
+    return { inserted: rows.length, checkpoint_id };
+  });
 }
 
 /**
@@ -295,11 +299,14 @@ export async function replaceValidatedRows(
   if (errors.length > 0) throw new ActionValidationError(errors);
 
   const writer = resolveWriter(getContentStore(projectDir), target);
-  const checkpoint_id = await snapshotIfExists(projectDir, writer.path);
-  await writer.replace(validated);
-  if (checkpoint_id) await pruneSnapshots(projectDir, writer.path, opts);
-  resetEngine(projectDir);
-  return { replaced: rows.length, checkpoint_id };
+  // Serialize per source against concurrent inserts/replaces to the same file.
+  return runExclusive(`write ${projectDir} ${writer.path}`, async () => {
+    const checkpoint_id = await snapshotIfExists(projectDir, writer.path);
+    await writer.replace(validated);
+    if (checkpoint_id) await pruneSnapshots(projectDir, writer.path, opts);
+    resetEngine(projectDir);
+    return { replaced: rows.length, checkpoint_id };
+  });
 }
 
 /**

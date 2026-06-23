@@ -15,7 +15,7 @@ import { createTwoFilesPatch } from "diff";
 import { z } from "zod";
 import { ActionValidationError, actionRowSchema, insertRows, checkManifestContracts, checkQueries, inferSchema, inspectManifestDatasets, listConnectorStatuses, query, queryColumns, queryParamSchema, queryRaw, QueryValidationError, readManifest as readProjectManifest, resetEngine, runConnectorSync, runQuery, validateSql } from "@openislands/compiler";
 import { ActionSpec, BUILTIN_ISLAND_SCHEMAS, BUILTIN_ISLAND_TYPES, ConnectorSpec, DatasetSpec, ISLAND_DEFAULT_SPAN, ISLAND_MAX_SPAN, ISLAND_MIN_SPAN, LayoutRow, Page, QuerySpec, jsonSchemaFor, lintManifest, validateManifest, type IslandError, type IslandType, type LayoutWarning } from "@openislands/schema";
-import { getAppStateStore, getContentStore } from "@openislands/storage";
+import { getAppStateStore, getContentStore, runExclusive } from "@openislands/storage";
 import { createCheckpointStore, isCheckpointId } from "./checkpoints.js";
 import { confineDatasetSource } from "./paths.js";
 import { createProposalStore, hashManifest, type StoredProposal } from "./proposals.js";
@@ -340,23 +340,26 @@ export function createServer(projectRoot: string): McpServer {
   server.registerTool(
     "apply_edit",
     { description: "Write a previously-proposed edit (from propose_edit or patch_manifest). Rejects stale/unknown proposals. Snapshots the current manifest first for rollback.", inputSchema: { proposal_id: z.string() } },
-    async ({ proposal_id }) => {
-      const proposal = await proposals.load(proposal_id);
-      if (!proposal) return json({ ok: false, error: `Unknown proposal '${proposal_id}'. Call propose_edit first.` });
+    async ({ proposal_id }) =>
+      // Serialize the read→hash-check→snapshot→write so two concurrent apply_edits
+      // based on the same manifest can't both pass the stale check and clobber each other.
+      runExclusive(`apply_edit ${projectRoot}`, async () => {
+        const proposal = await proposals.load(proposal_id);
+        if (!proposal) return json({ ok: false, error: `Unknown proposal '${proposal_id}'. Call propose_edit first.` });
 
-      const base = await readManifest();
-      if (hashManifest(base) !== proposal.baseHash) {
+        const base = await readManifest();
+        if (hashManifest(base) !== proposal.baseHash) {
+          await proposals.remove(proposal_id);
+          return json({ ok: false, error: "stale proposal: the manifest changed since this edit was proposed. Re-run propose_edit." });
+        }
+
+        const checkpoint = (await content.exists("app/manifest.json")) ? await checkpoints.snapshotManifest(base) : null;
+        await content.writeText("app/manifest.json", proposal.manifest);
         await proposals.remove(proposal_id);
-        return json({ ok: false, error: "stale proposal: the manifest changed since this edit was proposed. Re-run propose_edit." });
-      }
+        await checkpoints.prune(MAX_CHECKPOINTS).catch(() => {});
 
-      const checkpoint = (await content.exists("app/manifest.json")) ? await checkpoints.snapshotManifest(base) : null;
-      await content.writeText("app/manifest.json", proposal.manifest);
-      await proposals.remove(proposal_id);
-      await checkpoints.prune(MAX_CHECKPOINTS).catch(() => {});
-
-      return json({ ok: true, checkpoint_id: checkpoint, applied: manifestPath });
-    },
+        return json({ ok: true, checkpoint_id: checkpoint, applied: manifestPath });
+      }),
   );
 
   server.registerTool(
