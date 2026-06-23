@@ -6,7 +6,9 @@
 # DuckDB ships glibc-only native bindings, so the base image must be glibc
 # (node:22-slim / Debian), never alpine/musl.
 
-FROM node:22-slim AS build
+# Pinned to an immutable digest (the multi-arch index) so a retargeted/compromised
+# tag can't silently change the build. Bump the digest via a reviewed update.
+FROM node:22-slim@sha256:d9f850096136edbc402debdd8729579a288aac64574ada0ff4db26b6ae58b0b2 AS build
 WORKDIR /app
 RUN corepack enable
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json .npmrc turbo.json tsconfig.base.json ./
@@ -16,11 +18,16 @@ RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 RUN pnpm build
 
-FROM node:22-slim AS runtime
+FROM node:22-slim@sha256:d9f850096136edbc402debdd8729579a288aac64574ada0ff4db26b6ae58b0b2 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app /app
 EXPOSE 4321
+# Drop to the non-root `node` user (UID 1000) that the base image provides, so a
+# compromised runtime or connector can't act as root or write root-owned files into
+# the mounted volume. /app is copied world-readable; the mounted /project volume must
+# be writable by UID 1000 (e.g. `chown 1000:1000 my-dashboard` on the host).
+USER node
 # Run through tsx like the repo's own `oi`/`demo` scripts: the workspace `exports`
 # resolve to TypeScript source, so the CLI must be loaded by tsx, not plain node.
 ENTRYPOINT ["node_modules/.bin/tsx", "packages/cli/src/index.ts", "serve", "/project", "--host", "0.0.0.0"]
