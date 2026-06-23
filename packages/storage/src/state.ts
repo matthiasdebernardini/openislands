@@ -11,6 +11,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { confineToRoot } from "./paths.js";
 import type { StateEntry } from "./types.js";
 
 export interface AppStateStore {
@@ -39,7 +40,9 @@ export class LocalAppStateStore implements AppStateStore {
   }
 
   private pathFor(key: string): string {
-    return join(this.base, key);
+    // Keys are simple blob paths (connectors/x.json, history/…); confine so a
+    // traversal in a key can never read or write outside `.openislands/`.
+    return confineToRoot(this.base, key);
   }
 
   async get(key: string): Promise<Uint8Array | null> {

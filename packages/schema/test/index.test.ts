@@ -628,6 +628,25 @@ describe("validateManifest — connectors", () => {
     expect(r.errors.some((e) => e.page === "-" && /sql transform|derived/.test(e.message))).toBe(true);
   });
 
+  it("rejects a connector name that is a path traversal", () => {
+    const m = structuredClone(connectorManifest) as Record<string, unknown>;
+    (m.connectors as Record<string, unknown>)["../evil"] = (m.connectors as Record<string, unknown>).whoop;
+    delete (m.connectors as Record<string, unknown>).whoop;
+    const r = validateManifest(m);
+    expect(r.ok).toBe(false);
+    expect(r.errors.some((e) => /must be a simple identifier/.test(e.message))).toBe(true);
+  });
+
+  it("rejects a connector module outside the project root", () => {
+    for (const evil of ["/etc/passwd", "../../evil", "connectors/../../escape"]) {
+      const m = structuredClone(connectorManifest);
+      m.connectors.whoop.module = evil;
+      const r = validateManifest(m);
+      expect(r.ok, `module '${evil}' should be rejected`).toBe(false);
+      expect(r.errors.some((e) => /must be a relative path inside the project/.test(e.message))).toBe(true);
+    }
+  });
+
   it("accepts a connector output bound to a sqlite dataset", () => {
     const m = structuredClone(connectorManifest) as Record<string, unknown> & typeof connectorManifest;
     (m.datasets as Record<string, unknown>).library = { source: "data/library.db", table: "tracks" };
