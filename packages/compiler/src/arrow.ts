@@ -4,10 +4,10 @@ import type { Column, QueryResult, Row } from "./index.js";
 function numberColumn(rows: Row[], field: string): (number | null)[] {
   return rows.map((row) => {
     const v = row[field];
-    if (typeof v === "number") return v;
+    if (typeof v === "number") return Number.isFinite(v) ? v : null;
     if (v === null || v === undefined) return null;
     const n = Number(v);
-    return Number.isNaN(n) ? null : n;
+    return Number.isFinite(n) ? n : null;
   });
 }
 
@@ -27,7 +27,16 @@ function stringColumn(rows: Row[], field: string): (string | null)[] {
 }
 
 function vectorFor(column: Column, rows: Row[]): Vector {
-  if (column.type === "number") return vectorFromArray(numberColumn(rows, column.name), new Float64());
+  if (column.type === "number") {
+    // rowsFromReader keeps BIGINT/HUGEINT values beyond Number.MAX_SAFE_INTEGER as
+    // strings to avoid precision loss; coercing those to Float64 would round them.
+    // If any value arrived as a string, emit the column as Utf8 so the exact
+    // integers (ids, counters) survive the wire instead of being silently corrupted.
+    if (rows.some((row) => typeof row[column.name] === "string")) {
+      return vectorFromArray(stringColumn(rows, column.name), new Utf8());
+    }
+    return vectorFromArray(numberColumn(rows, column.name), new Float64());
+  }
   if (column.type === "boolean") return vectorFromArray(boolColumn(rows, column.name), new Bool());
   return vectorFromArray(stringColumn(rows, column.name), new Utf8());
 }

@@ -55,12 +55,11 @@ export const MetricKpi = z.object({
   ...baseFields,
   dataset: z.string(),
   value: z.string().describe("field holding the headline value"),
-  compareTo: z.string().default("none").describe("'prev', 'none', or a field name"),
-  target: z.string().optional().describe("field holding a target to compare against"),
+  compareTo: z.enum(["prev", "none"]).default("none").describe("'prev' adds a delta vs the previous row"),
   unit: z.string().optional(),
   format: ValueFormat.optional(),
   color: z.string().optional().describe("6-digit hex color (e.g. \"#22C55E\") for the sparkline, overriding the default palette"),
-}).describe("A single headline number, optionally with a delta vs the previous row or a target — use for at-a-glance KPIs.");
+}).describe("A single headline number, optionally with a delta vs the previous row — use for at-a-glance KPIs.");
 
 export const ScorecardStat = z.object({
   value: z.string().describe("field holding the stat's value, read off the last row"),

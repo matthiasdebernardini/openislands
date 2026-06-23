@@ -622,6 +622,23 @@ describe("queryArrow", () => {
     expect(table.numRows).toBe(json.rows.length);
     resetEngine(FINANCE);
   });
+
+  it("preserves a BIGINT beyond MAX_SAFE_INTEGER exactly (Utf8, not a rounded Float64)", async () => {
+    const big = "9007199254740993"; // 2^53 + 1 — not representable as Float64
+    const dir = project(
+      {
+        version: 1,
+        title: "T",
+        datasets: { ids: { source: "data/ids.csv" } },
+        pages: [{ id: "p", islands: [{ type: "table.grid", title: "X", dataset: "ids" }] }],
+      },
+      { "data/ids.csv": `id\n${big}\n` },
+    );
+    const table = tableFromIPC(await queryArrow(dir, "ids"));
+    const byName = Object.fromEntries(table.schema.fields.map((f) => [f.name, String(f.type)]));
+    expect(byName.id).toBe("Utf8"); // not Float64 — the unsafe int is carried as text
+    expect(String(table.getChild("id")!.get(0))).toBe(big); // exact, not ...992
+  });
 });
 
 describe("warm query performance", () => {

@@ -695,9 +695,6 @@ export function islandRequirements(island: Record<string, unknown>): { dataset: 
   switch (type) {
     case "metric.kpi": {
       add(island.value);
-      add(island.target);
-      const c = island.compareTo;
-      if (typeof c === "string" && c !== "prev" && c !== "none") add(c);
       break;
     }
     case "timeseries.line": {

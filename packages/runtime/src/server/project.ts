@@ -31,13 +31,21 @@ export function loadManifest(dir: string): LoadedManifest {
     };
   }
 
-  const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  const fallback: Manifest = { version: 1, title: "OpenIslands", datasets: {}, pages: [] };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    // A half-written or malformed manifest must surface as the error UI, not a 500
+    // — especially in workspace mode, where one bad app shouldn't break the listing.
+    return {
+      manifest: fallback,
+      errors: [{ page: "-", index: -1, type: "-", message: `manifest.json is not valid JSON: ${(err as Error).message}` }],
+    };
+  }
   const result = validateManifest(raw);
   if (!result.ok || !result.manifest) {
-    return {
-      manifest: { version: 1, title: "OpenIslands", datasets: {}, pages: [] },
-      errors: result.errors,
-    };
+    return { manifest: fallback, errors: result.errors };
   }
   return { manifest: result.manifest, errors: [] };
 }
