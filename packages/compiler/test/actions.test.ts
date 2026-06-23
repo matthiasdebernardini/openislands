@@ -169,6 +169,22 @@ describe("insertRows (CSV)", () => {
     expect(text).toBe('name,kcal,logged\nOatmeal,300,2026-01-01\n"Salad, fresh",250,2026-02-02\n');
   });
 
+  it("does not lose rows when many inserts to one source run concurrently", async () => {
+    const dir = project(manifestWith({ log_meal: { dataset: "meals", mode: "insert" } }), {
+      "data/meals.csv": MEALS_CSV,
+    });
+    const N = 12;
+    await Promise.all(
+      Array.from({ length: N }, (_, i) =>
+        insertRows(dir, "log_meal", [{ name: `Meal ${i}`, kcal: 100 + i, logged: "2026-03-01" }]),
+      ),
+    );
+    const text = readFileSync(join(dir, "data/meals.csv"), "utf8");
+    const dataLines = text.trim().split("\n").slice(1); // drop header
+    expect(dataLines).toHaveLength(1 + N); // 1 original + N inserts, none lost to the append race
+    for (let i = 0; i < N; i += 1) expect(text).toContain(`Meal ${i}`);
+  });
+
   it("is all-or-nothing: a bad row throws ActionValidationError and leaves the file byte-identical", async () => {
     const dir = project(manifestWith({ log_meal: { dataset: "meals", mode: "insert" } }), {
       "data/meals.csv": MEALS_CSV,

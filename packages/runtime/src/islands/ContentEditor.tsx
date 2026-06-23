@@ -77,6 +77,8 @@ export function ContentEditor({ config }: IslandRenderProps) {
   dirtyRef.current = dirty;
   const activePathRef = useRef(activePath);
   activePathRef.current = activePath;
+  const docPathRef = useRef<string | null>(null);
+  docPathRef.current = doc?.path ?? null;
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const cancelAutoSave = useCallback(() => {
@@ -103,6 +105,9 @@ export function ContentEditor({ config }: IslandRenderProps) {
       setSaved(false);
       setActivePath(path);
       const content = await readFile(appId, path);
+      // A newer openFile may have switched the active file while we awaited the read;
+      // drop this stale result so we never show file A's content under path B.
+      if (activePathRef.current !== path) return;
       setDoc({ path, content });
     },
     [appId, cancelAutoSave],
@@ -141,14 +146,21 @@ export function ContentEditor({ config }: IslandRenderProps) {
   const handleSave = useCallback(async () => {
     const handle = editorRef.current;
     if (!handle || !activePath || readOnly || !dirtyRef.current) return;
+    // The mounted editor content belongs to the loaded doc; if a different file is
+    // still loading (activePath moved ahead of doc), saving would write the old
+    // file's content to the new path. Only save when the loaded doc IS the active file.
+    if (docPathRef.current !== activePath) return;
+    const path = activePath;
     cancelAutoSave();
     setSaving(true);
     try {
       const content = handle.serialize();
-      await writeFile(appId, activePath, content);
-      setDoc({ path: activePath, content });
-      setDirty(false);
-      setSaved(true);
+      await writeFile(appId, path, content);
+      if (activePathRef.current === path) {
+        setDoc({ path, content });
+        setDirty(false);
+        setSaved(true);
+      }
     } finally {
       setSaving(false);
     }
