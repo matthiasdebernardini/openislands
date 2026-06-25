@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AppIdContext } from "../src/client/useAppId.js";
 import { BreakdownTreemap, buildTreemapData } from "../src/islands/BreakdownTreemap.js";
-import { MetricKpi, sparkSeries } from "../src/islands/MetricKpi.js";
+import { MetricKpi, sparkOptions, sparkSeries } from "../src/islands/MetricKpi.js";
 import { pageWindow } from "../src/components/Paged.js";
 import { NoteCard, stripFrontmatter } from "../src/islands/NoteCard.js";
 import { SourceDoc } from "../src/islands/SourceDoc.js";
@@ -163,6 +163,15 @@ describe("metric.kpi renderer", () => {
 
   it("has no sparkline series without a parseable time field", () => {
     expect(sparkSeries([{ a: 1 }, { a: 2 }], "a", [], "#4290F0")).toEqual([]);
+  });
+
+  it("auto-scales the sparkline y-axis so a tight range isn't flattened to a 0 baseline", () => {
+    const opt = sparkOptions(
+      { name: "w", color: "#abc123", data: [[1, 259], [2, 270]] as [number, number][] },
+      undefined,
+      false,
+    );
+    expect((opt.yAxis as { scale?: boolean }).scale).toBe(true);
   });
 });
 

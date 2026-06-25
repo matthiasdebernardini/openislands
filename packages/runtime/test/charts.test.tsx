@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildLineOption,
   buildLineSeries,
   distinctSeries,
   parseTimestamp,
@@ -36,6 +37,32 @@ describe("timeseries date parsing", () => {
   it("returns null for unparseable values", () => {
     expect(parseTimestamp("not-a-date")).toBeNull();
     expect(parseTimestamp(null)).toBeNull();
+  });
+});
+
+describe("timeseries.line y-axis baseline", () => {
+  const one = [
+    { name: "weight", data: [[1, 259] as [number, number], [2, 270] as [number, number]], color: "#abc123" },
+  ];
+  const yAxis = (area: boolean) =>
+    buildLineOption(one, { area, valueFormat: String, axisFormat: String }).yAxis as {
+      scale?: boolean;
+    };
+
+  it("auto-scales the y-axis for a line chart (no forced zero baseline)", () => {
+    expect(yAxis(false).scale).toBe(true);
+  });
+
+  it("keeps a zero baseline for an area chart", () => {
+    expect(yAxis(true).scale).toBe(false);
+  });
+
+  it("maps each series to a colored line", () => {
+    const opt = buildLineOption(one, { area: false, valueFormat: String, axisFormat: String });
+    const s = opt.series as Array<{ type: string; lineStyle: { color: string } }>;
+    expect(s).toHaveLength(1);
+    expect(s[0]!.type).toBe("line");
+    expect(s[0]!.lineStyle.color).toBe("#abc123");
   });
 });
 

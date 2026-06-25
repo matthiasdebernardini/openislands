@@ -40,7 +40,7 @@ export function sparkSeries(
   return [{ name: valueField, data: points, color }];
 }
 
-function sparkOptions(
+export function sparkOptions(
   spark: TimeseriesData,
   format: ValueFormat | undefined,
   dark: boolean,
@@ -71,7 +71,10 @@ function sparkOptions(
       },
     },
     yAxis: {
+      // Auto-fit to the data, not a forced 0 baseline — a sparkline exists to show the *shape*
+      // of variation (a 259→270 lb weight range, not a flat line pinned atop a 0-based fill).
       type: "value",
+      scale: true,
       splitNumber: 2,
       axisLabel: { color: labelColor, formatter: (value: number) => compact.format(value) },
     },

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import {
+  Chart,
   ChartLegend,
   ChartPalette,
   Combobox,
   Select,
-  TimeseriesChart,
+  type KumoChartOption,
 } from "@cloudflare/kumo";
 import type { TimeseriesData } from "@cloudflare/kumo/components/chart";
 import type { ValueFormat } from "@openislands/schema";
@@ -144,6 +145,61 @@ export function buildLineSeries(
   });
 }
 
+/**
+ * ECharts option for the line chart. The y-axis **auto-scales to the data** for a line chart
+ * (`scale: true`): a level metric like weight (259–270 lb) or net worth reads as a trend, not a
+ * near-flat line pinned to the top of a 0-baselined axis. Area charts keep the zero baseline so
+ * the filled magnitude stays meaningful. The `time` x-axis with `hideOverlap` also thins
+ * colliding daily date labels instead of stacking them.
+ */
+export function buildLineOption(
+  series: TimeseriesData[],
+  opts: {
+    area: boolean;
+    valueFormat: (value: number) => string;
+    axisFormat: (ts: number) => string;
+  },
+): KumoChartOption {
+  const fmtTs = (v: unknown) => opts.axisFormat(Number(v));
+  const fmtVal = (v: unknown) => opts.valueFormat(Number(v));
+  return {
+    grid: { left: 4, right: 16, top: 16, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      formatter: (params: unknown) => {
+        const list = (Array.isArray(params) ? params : [params]) as Array<{
+          axisValue?: number;
+          marker?: string;
+          seriesName?: string;
+          data?: [number, number];
+        }>;
+        const ts = list[0]?.axisValue ?? list[0]?.data?.[0] ?? 0;
+        const rows = list.map(
+          (p) =>
+            `${p.marker ?? ""} ${p.seriesName ?? ""}: ${opts.valueFormat(Number(p.data?.[1] ?? 0))}`,
+        );
+        return [opts.axisFormat(Number(ts)), ...rows].join("<br/>");
+      },
+    },
+    xAxis: { type: "time", axisLabel: { hideOverlap: true, formatter: fmtTs } },
+    yAxis: {
+      type: "value",
+      scale: !opts.area,
+      axisLabel: { formatter: fmtVal },
+      splitLine: { lineStyle: { type: "dashed" } },
+    },
+    series: series.map((s) => ({
+      name: s.name,
+      type: "line",
+      data: s.data,
+      showSymbol: false,
+      lineStyle: { color: s.color, width: 2 },
+      itemStyle: { color: s.color },
+      ...(opts.area ? { areaStyle: { color: s.color, opacity: 0.15 } } : {}),
+    })),
+  } as KumoChartOption;
+}
+
 function SeriesPicker({
   mode,
   options,
@@ -222,15 +278,15 @@ export function TimeseriesLine({ config, data }: IslandRenderProps) {
           </div>
         </div>
       )}
-      <TimeseriesChart
+      <Chart
         echarts={echarts}
-        data={series}
-        gradient={spec.area}
+        options={buildLineOption(series, {
+          area: spec.area,
+          valueFormat: format,
+          axisFormat: (ts) => formatAxisDate(ts, withTime),
+        })}
         isDarkMode={dark}
         height={260}
-        tooltipValueFormat={format}
-        yAxisTickFormat={format}
-        xAxisTickFormat={(ts) => formatAxisDate(ts, withTime)}
       />
       {series.length > 1 ? (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
